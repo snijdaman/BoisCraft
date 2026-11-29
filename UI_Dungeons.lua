@@ -501,24 +501,8 @@ function ns.UpdateDungeonsView()
 
             local function OnRowItemClick(_, button)
                 if button ~= "LeftButton" then return end
-                local _, itemLink = SafeGetItemInfo(w.id)
-                local linkOrItem = itemLink or ("item:" .. tostring(w.id))
-                if IsControlKeyDown() then
-                    if DressUpItemLink then
-                        DressUpItemLink(linkOrItem)
-                    elseif HandleModifiedItemClick and itemLink then
-                        HandleModifiedItemClick(itemLink)
-                    end
-                    if DressUpFrame and DressUpFrame:IsShown() then
-                        local topParent = ns.MainFrame or _G["BoisCraftMainFrame"]
-                        if topParent then
-                            DressUpFrame:SetFrameStrata(topParent:GetFrameStrata())
-                            DressUpFrame:SetFrameLevel(topParent:GetFrameLevel() + 20)
-                        end
-                        DressUpFrame:Raise()
-                    end
-                elseif IsShiftKeyDown() and itemLink and HandleModifiedItemClick then
-                    HandleModifiedItemClick(itemLink)
+                if ns.HandleItemClick and ns.HandleItemClick(w.id, button) then
+                    return
                 end
             end
 

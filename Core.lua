@@ -738,3 +738,45 @@ function ns.AddOrStackIncomingOrder(newOrder)
     table.insert(IncomingOrders, entry)
     return true, entry
 end
+
+function ns.HandleItemClick(itemIDOrLink, button)
+    if button and button ~= "LeftButton" then return false end
+    local link = nil
+    if type(itemIDOrLink) == "string" and itemIDOrLink:find("item:") then
+        link = itemIDOrLink
+    elseif tonumber(itemIDOrLink) then
+        local id = tonumber(itemIDOrLink)
+        if C_Item and C_Item.GetItemInfo then
+            link = select(2, C_Item.GetItemInfo(id))
+        elseif GetItemInfo then
+            link = select(2, GetItemInfo(id))
+        end
+    end
+    if not link then return false end
+
+    if IsShiftKeyDown() then
+        if ChatEdit_InsertLink and ChatEdit_InsertLink(link) then
+            return true
+        end
+        if HandleModifiedItemClick then
+            HandleModifiedItemClick(link)
+            return true
+        end
+    elseif IsControlKeyDown() then
+        if DressUpItemLink then
+            DressUpItemLink(link)
+        elseif HandleModifiedItemClick then
+            HandleModifiedItemClick(link)
+        end
+        if DressUpFrame and DressUpFrame:IsShown() then
+            local topParent = ns.MainFrame or _G["BoisCraftMainFrame"]
+            if topParent then
+                DressUpFrame:SetFrameStrata(topParent:GetFrameStrata())
+                DressUpFrame:SetFrameLevel(topParent:GetFrameLevel() + 20)
+            end
+            DressUpFrame:Raise()
+        end
+        return true
+    end
+    return false
+end

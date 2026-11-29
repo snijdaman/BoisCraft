@@ -754,6 +754,11 @@ function ns.UpdateShoppingListView()
                     GameTooltip:Show()
                 end)
                 row.iconBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                row.iconBtn:SetScript("OnClick", function(_, button)
+                    if ns.HandleItemClick then
+                        ns.HandleItemClick(itemID, button)
+                    end
+                end)
 
                 row.sendBtn:SetScript("OnClick", function()
                     AttachMaterialForCrafter(crafter, itemID, totalReq, false)

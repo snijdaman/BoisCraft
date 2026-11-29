@@ -1136,10 +1136,9 @@ function ns.UpdateRecipePreview(recipeID)
         GameTooltip:Show()
     end)
     PreviewIconFrame:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    PreviewIconFrame:SetScript("OnClick", function()
-        if outItemID then
-            local _, link = C_Item.GetItemInfo(outItemID)
-            if link then HandleModifiedItemClick(link) end
+    PreviewIconFrame:SetScript("OnClick", function(_, button)
+        if outItemID and ns.HandleItemClick then
+            ns.HandleItemClick(outItemID, button)
         end
     end)
 
@@ -1214,6 +1213,11 @@ function ns.UpdateRecipePreview(recipeID)
             GameTooltip:Show()
         end)
         row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        row:SetScript("OnClick", function(_, button)
+            if ns.HandleItemClick then
+                ns.HandleItemClick(reg.itemID, button)
+            end
+        end)
 
         row:Show()
     end
@@ -1332,14 +1336,10 @@ function ns.DisplayRecipesForProfession(profNameOrKey)
         end)
         btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-        btn:SetScript("OnClick", function()
-            if IsShiftKeyDown() and HandleModifiedItemClick then
-                local outItemID = ns.GetItemIDForRecipe and ns.GetItemIDForRecipe(entry.id)
-                local link = outItemID and select(2, (C_Item and C_Item.GetItemInfo or GetItemInfo)(outItemID))
-                if link then
-                    HandleModifiedItemClick(link)
-                    return
-                end
+        btn:SetScript("OnClick", function(_, button)
+            local outItemID = ns.GetItemIDForRecipe and ns.GetItemIDForRecipe(entry.id)
+            if outItemID and ns.HandleItemClick and ns.HandleItemClick(outItemID, button) then
+                return
             end
             ns.selectedRecipeID = entry.id
             if entry.profKey and entry.profKey ~= "" and ns.selectedProfession ~= entry.profKey then

@@ -85,7 +85,7 @@ function ns.UpdateLootLogView()
 
         local row = logRows[displayIdx]
         if not row then
-            row = CreateFrame("Frame", nil, LogContent)
+            row = CreateFrame("Button", nil, LogContent)
             row:SetSize(275, 32)
             
             row.icon = row:CreateTexture(nil, "ARTWORK")
@@ -111,6 +111,18 @@ function ns.UpdateLootLogView()
             local dateStr = entry.timestamp and date("%d.%m.", entry.timestamp) or ""
             row.text:SetText(string.format("%s: %s", ns.GetColoredPlayerName(entry.player), itemLink or ("Item #" .. entry.itemID)))
             row.subText:SetText(string.format("%s - %s (%s)", dateStr, entry.dungeon or "Dungeon", entry.boss or "Boss"))
+        end)
+
+        row:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetItemByID(entry.itemID)
+            GameTooltip:Show()
+        end)
+        row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        row:SetScript("OnClick", function(_, button)
+            if ns.HandleItemClick then
+                ns.HandleItemClick(entry.itemID, button)
+            end
         end)
 
         row:Show()

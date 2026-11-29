@@ -554,7 +554,10 @@ function ns.UpdateEnchanterView()
         end)
         row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-        row:SetScript("OnClick", function()
+        row:SetScript("OnClick", function(_, button)
+            if IsShiftKeyDown() and ns.HandleItemClick and ns.HandleItemClick(t.link or t.itemID, button) then
+                return
+            end
             selectedTargetKey = t.key
             selectedTargetInfo = t
             ns.UpdateEnchanterView()

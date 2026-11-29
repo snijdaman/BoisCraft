@@ -378,11 +378,14 @@ function ns.UpdateOrdersList()
                 row:SetSize(750, 28)
                 row:SetPoint("TOPLEFT", InContent, "TOPLEFT", 0, -inY)
 
-                if not row.icon then
-                    row.icon = row:CreateTexture(nil, "ARTWORK")
-                    row.icon:SetSize(22, 22)
-                    row.icon:SetPoint("LEFT", row, "LEFT", 2, 0)
+                if not row.iconBtn then
+                    row.iconBtn = CreateFrame("Button", nil, row)
+                    row.iconBtn:SetSize(22, 22)
+                    row.iconBtn:SetPoint("LEFT", row, "LEFT", 2, 0)
+                    row.icon = row.iconBtn:CreateTexture(nil, "ARTWORK")
+                    row.icon:SetAllPoints()
                 end
+                row.iconBtn:Show()
                 row.icon:Show()
 
                 if not row.doneBtn then
@@ -417,6 +420,22 @@ function ns.UpdateOrdersList()
 
                 local rName, rIcon = GetRecipeNameAndIcon(order.recipeID)
                 row.icon:SetTexture(rIcon)
+                local outItemID = ns.GetItemIDForRecipe and ns.GetItemIDForRecipe(order.recipeID)
+                row.iconBtn:SetScript("OnEnter", function(self)
+                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                    if outItemID then
+                        GameTooltip:SetItemByID(outItemID)
+                    elseif GameTooltip.SetSpellByID then
+                        GameTooltip:SetSpellByID(order.recipeID)
+                    end
+                    GameTooltip:Show()
+                end)
+                row.iconBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                row.iconBtn:SetScript("OnClick", function(_, button)
+                    if outItemID and ns.HandleItemClick then
+                        ns.HandleItemClick(outItemID, button)
+                    end
+                end)
 
                 local remaining = tonumber(order.count)
                 if remaining == nil then remaining = 1 end
@@ -449,6 +468,21 @@ function ns.UpdateOrdersList()
                 end
 
                 local outItemID = ns.GetItemIDForRecipe and ns.GetItemIDForRecipe(order.recipeID)
+                row.iconBtn:SetScript("OnEnter", function(self)
+                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                    if outItemID then
+                        GameTooltip:SetItemByID(outItemID)
+                    elseif GameTooltip.SetSpellByID then
+                        GameTooltip:SetSpellByID(order.recipeID)
+                    end
+                    GameTooltip:Show()
+                end)
+                row.iconBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                row.iconBtn:SetScript("OnClick", function(_, button)
+                    if outItemID and ns.HandleItemClick then
+                        ns.HandleItemClick(outItemID, button)
+                    end
+                end)
                 local inBags = outItemID and ((C_Item and C_Item.GetItemCount and C_Item.GetItemCount(outItemID, false))
                     or (GetItemCount and GetItemCount(outItemID)) or 0) or 0
                 if inBags > 0 then
@@ -513,11 +547,14 @@ function ns.UpdateOrdersList()
                 row:SetSize(750, 28)
                 row:SetPoint("TOPLEFT", OutContent, "TOPLEFT", 0, -outY)
 
-                if not row.icon then
-                    row.icon = row:CreateTexture(nil, "ARTWORK")
-                    row.icon:SetSize(22, 22)
-                    row.icon:SetPoint("LEFT", row, "LEFT", 2, 0)
+                if not row.iconBtn then
+                    row.iconBtn = CreateFrame("Button", nil, row)
+                    row.iconBtn:SetSize(22, 22)
+                    row.iconBtn:SetPoint("LEFT", row, "LEFT", 2, 0)
+                    row.icon = row.iconBtn:CreateTexture(nil, "ARTWORK")
+                    row.icon:SetAllPoints()
                 end
+                row.iconBtn:Show()
                 row.icon:Show()
 
                 if not row.cancelBtn then
@@ -537,6 +574,22 @@ function ns.UpdateOrdersList()
 
                 local rName, rIcon = GetRecipeNameAndIcon(order.recipeID)
                 row.icon:SetTexture(rIcon)
+                local outItemID = ns.GetItemIDForRecipe and ns.GetItemIDForRecipe(order.recipeID)
+                row.iconBtn:SetScript("OnEnter", function(self)
+                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                    if outItemID then
+                        GameTooltip:SetItemByID(outItemID)
+                    elseif GameTooltip.SetSpellByID then
+                        GameTooltip:SetSpellByID(order.recipeID)
+                    end
+                    GameTooltip:Show()
+                end)
+                row.iconBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                row.iconBtn:SetScript("OnClick", function(_, button)
+                    if outItemID and ns.HandleItemClick then
+                        ns.HandleItemClick(outItemID, button)
+                    end
+                end)
 
                 local targetCrafter = (ns.NormalizeName and ns.NormalizeName(order.crafter)) or order.crafter
                 local coloredCrafter = (ns.GetColoredPlayerName and ns.GetColoredPlayerName(targetCrafter)) or targetCrafter
