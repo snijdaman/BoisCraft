@@ -573,10 +573,12 @@ QtyBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
 local function FormatCrafterDropdownLabel(crafterName, profKey)
     local colored = ns.GetColoredPlayerName(crafterName)
     local skillStr = ns.GetPlayerProfessionSkillText(crafterName, profKey)
+    local isOnline = ns.IsPeerOnline and ns.IsPeerOnline(crafterName)
+    local dot = isOnline and "|cFF00FF00●|r " or "|cFF666666●|r "
     if skillStr then
-        return string.format("%s |cFFAAAAAA(%s)|r", colored, skillStr)
+        return string.format("%s%s |cFFAAAAAA(%s)|r", dot, colored, skillStr)
     end
-    return colored
+    return dot .. colored
 end
 
 function ns.UpdateDropdownOptions()
@@ -593,7 +595,12 @@ function ns.UpdateDropdownOptions()
     for _, entry in ipairs(crafterEntries) do
         table.insert(availableFriends, entry.name)
     end
-    table.sort(availableFriends, function(a, b) return a:lower() < b:lower() end)
+    table.sort(availableFriends, function(a, b)
+        local aOn = ns.IsPeerOnline and ns.IsPeerOnline(a) or false
+        local bOn = ns.IsPeerOnline and ns.IsPeerOnline(b) or false
+        if aOn ~= bOn then return aOn end
+        return a:lower() < b:lower()
+    end)
 
     local function Dropdown_Initialize(self, level)
         if not UIDropDownMenu_CreateInfo then return end

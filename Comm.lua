@@ -119,6 +119,18 @@ function ns.GetCommunitySyncStatus()
     return communityStatus, communityTotal, communityOnline, connected
 end
 
+function ns.IsPeerOnline(playerName)
+    local target = ns.NormalizeName(playerName)
+    if target == "" then return false end
+    local myFullName = ns.GetFullPlayerName("player")
+    if target == myFullName then return true end
+    local peer = ResolvePeer(target)
+    if peer and (onlineMembers[peer] or channelPeers[peer]) then
+        return true
+    end
+    return false
+end
+
 function ns.IsPlayerActiveInGroupOrOnline(playerName)
     local target = ns.NormalizeName(playerName)
     if target == "" then return false end
@@ -210,20 +222,61 @@ local function FlushOneSyncMessage()
         return
     end
     sendQueueHead = sendQueueHead + 1
-    if entry.attempts == 0 then
+    if entry.attempts == 0 and not entry.silentFail then
         print("|cffff5555BoisCraft: Addon-Whisper an " .. entry.peer ..
             " fehlgeschlagen (" .. tostring(result) .. ").|r")
     end
 end
 
-local function RequestHello(name, force)
+local function RequestHello(name, force, silentFail)
     local peer = ResolvePeer(name)
     if not peer then return false end
     local now = GetTime and GetTime() or time()
     if not force and channelPeers[peer] then return false end
     if not force and helloRequested[peer] and now - helloRequested[peer] < 90 then return false end
     helloRequested[peer] = now
-    return ns.SendSyncMessage("HELLO:" .. ns.GetFullPlayerName("player"), peer)
+    local payload = "HELLO:" .. ns.GetFullPlayerName("player")
+    if silentFail then
+        sendQueue[#sendQueue + 1] = { peer = peer, payload = payload, attempts = 0, silentFail = true }
+        return true
+    end
+    return ns.SendSyncMessage(payload, peer)
+end
+
+local function LoadCachedCommunityPeers(clubID, force)
+    local cacheTbl = BoisCraftSettings and BoisCraftSettings.cachedCommunityPeers
+    local cached = cacheTbl and cacheTbl[tostring(clubID)]
+    if type(cached) ~= "table" or #cached == 0 then return 0 end
+
+    local known, newAliases, duplicates = {}, {}, {}
+    local function AddAlias(alias, peer)
+        if not alias or alias == "" then return end
+        alias = ns.NormalizeName(alias)
+        if duplicates[alias] then return end
+        if newAliases[alias] and newAliases[alias] ~= peer then
+            newAliases[alias] = nil
+            duplicates[alias] = true
+        else
+            newAliases[alias] = peer
+        end
+    end
+
+    local count = 0
+    for _, rawPeer in ipairs(cached) do
+        local peer = NormalTransportName(rawPeer)
+        if peer then
+            known[peer] = true
+            AddAlias(peer, peer)
+            AddAlias(peer:match("^(%S+)%s+"), peer)
+            count = count + 1
+        end
+    end
+    communityMembers = known
+    aliases = newAliases
+    for peer in pairs(known) do
+        RequestHello(peer, force, true)
+    end
+    return count
 end
 
 function ns.DiscoverCommunityPeers(force)
@@ -249,9 +302,13 @@ function ns.DiscoverCommunityPeers(force)
         if ns.UpdateOptionsCommunityStatus then ns.UpdateOptionsCommunityStatus() end
         return 0
     end
+    if C_Club.FocusMembers then
+        pcall(C_Club.FocusMembers, id)
+    end
     local ok, ids = pcall(C_Club.GetClubMembers, id)
     if not ok or type(ids) ~= "table" or #ids == 0 then
         communityStatus = "MEMBERS_NOT_LOADED"
+        LoadCachedCommunityPeers(id, force)
         if ns.UpdateOptionsCommunityStatus then ns.UpdateOptionsCommunityStatus() end
         return 0
     end
@@ -304,6 +361,14 @@ function ns.DiscoverCommunityPeers(force)
     end
     communityMembers, onlineMembers, aliases = known, online, newAliases
     communityTotal, communityOnline = total, onlineCount
+    if total > 0 and BoisCraftSettings then
+        BoisCraftSettings.cachedCommunityPeers = BoisCraftSettings.cachedCommunityPeers or {}
+        local cachedList = {}
+        for peerName in pairs(known) do
+            table.insert(cachedList, peerName)
+        end
+        BoisCraftSettings.cachedCommunityPeers[tostring(id)] = cachedList
+    end
     if total == 0 then
         communityStatus = "NAMES_NOT_LOADED"
     elseif unresolved > 0 then
@@ -329,7 +394,8 @@ function ns.ManualSync(target)
         print("|cffffaa00BoisCraft: Bitte zuerst unter /bc options eine Community waehlen.|r")
         return
     end
-    local found = ns.DiscoverCommunityPeers(false)
+    lastFullSync = {}
+    local found = ns.DiscoverCommunityPeers(true)
     if target and target ~= "" then
         local peer = ResolvePeer(target)
         if peer and onlineMembers[peer] then
@@ -340,6 +406,7 @@ function ns.ManualSync(target)
         end
     else
         for peer in pairs(onlineMembers) do RequestHello(peer, true) end
+        for peer in pairs(channelPeers) do RequestHello(peer, true) end
         local status, total, online, connected = ns.GetCommunitySyncStatus()
         if status == "MEMBERS_NOT_LOADED" or status == "NAMES_NOT_LOADED" or (total or 0) == 0 then
             print("|cff66ccff[BoisCraft]|r " .. (L["COMMUNITY_NOT_LOADED_HINT"] or "|cFFFFAA00Mitgliederliste noch nicht geladen – bitte öffne einmal kurz das Community-Fenster.|r"))
@@ -365,7 +432,7 @@ local networkTickerStarted = false
 local function StartNetworkTicker()
     if networkTickerStarted or not C_Timer or not C_Timer.NewTicker then return end
     networkTickerStarted = true
-    C_Timer.NewTicker(0.40, FlushOneSyncMessage)
+    C_Timer.NewTicker(0.12, FlushOneSyncMessage)
     C_Timer.NewTicker(40, function() ns.DiscoverCommunityPeers(false) end)
 end
 
@@ -589,13 +656,33 @@ local function ScanAndSaveCurrentTradeSkill()
 
     if #learnedIDs == 0 then return end
 
-    -- Prüfen, ob sich die gelernten Rezepte gegenüber dem gespeicherten Stand geändert haben
+    -- Bestehende Rezepte additiv zusammenführen (nie durch gefilterte/teilweise Scans verkleinern)
     FriendProfessionDB[myName] = FriendProfessionDB[myName] or {}
     local existingList = FriendProfessionDB[myName][normProf]
-    local recipesChanged = HaveRecipesChanged(existingList, learnedIDs)
+    local isFirstScan = (type(existingList) ~= "table" or #existingList == 0)
+    local mergedList = {}
+    local mergedSet = {}
+    if type(existingList) == "table" then
+        for _, rID in ipairs(existingList) do
+            local numID = tonumber(rID)
+            if numID and not mergedSet[numID] then
+                mergedSet[numID] = true
+                table.insert(mergedList, numID)
+            end
+        end
+    end
 
-    -- Lokal unter sprachneutralem Key speichern
-    FriendProfessionDB[myName][normProf] = learnedIDs
+    local newlyAddedIDs = {}
+    for _, rID in ipairs(learnedIDs) do
+        local numID = tonumber(rID)
+        if numID and not mergedSet[numID] then
+            mergedSet[numID] = true
+            table.insert(mergedList, numID)
+            table.insert(newlyAddedIDs, numID)
+        end
+    end
+
+    FriendProfessionDB[myName][normProf] = mergedList
 
     -- UI aktualisieren (kampfsicher)
     ns.RunOutOfCombat(function()
@@ -605,12 +692,16 @@ local function ScanAndSaveCurrentTradeSkill()
         end
     end, "UpdateCatalogAfterScan")
 
-    -- Nur wenn wirklich neue Rezepte dazugekommen sind (oder der Beruf erstmals gescannt wurde),
-    -- Chat-Meldung ausgeben und komplette Rezeptliste an die Community senden
-    if recipesChanged then
+    -- Nur beim allerersten Scan oder wenn wirklich neue Rezepte dazugelernt wurden melden & senden
+    if #newlyAddedIDs > 0 then
         local localProfDisplay = ns.GetLocalizedProfName(normProf)
-        print(string.format(L["MSG_RECIPES_SAVED"], #learnedIDs, localProfDisplay, myName))
-        ns.BroadcastSingleProfession(myName, normProf, learnedIDs, skillRank, skillMax)
+        if isFirstScan then
+            print(string.format(L["MSG_RECIPES_SAVED"], #mergedList, localProfDisplay, myName))
+            ns.BroadcastSingleProfession(myName, normProf, mergedList, skillRank, skillMax)
+        else
+            print(string.format(L["MSG_RECIPES_SAVED"], #newlyAddedIDs, localProfDisplay, myName))
+            ns.BroadcastSingleProfession(myName, normProf, newlyAddedIDs, skillRank, skillMax)
+        end
     elseif skillChanged and skillRank and skillMax then
         local metaPayload = string.format("META:%s:%s:%s:%d:%d", myName, myClass or "", normProf, skillRank, skillMax)
         ns.SendSyncMessage(metaPayload)
@@ -1009,6 +1100,48 @@ commFrame:SetScript("OnEvent", function(self, event, ...)
         local myName = ns.GetFullPlayerName("player")
         if myName ~= "" then
             CleanupUnlearnedMyProfessions(myName)
+            if GetProfessions and GetProfessionInfo then
+                local _, myClass = UnitClass("player")
+                local p1, p2, _, _, cook, firstAid = GetProfessions()
+                for _, idx in ipairs({ p1, p2, cook, firstAid }) do
+                    if idx then
+                        local pName, _, rank, maxRank = GetProfessionInfo(idx)
+                        if pName and pName ~= "" and maxRank and maxRank > 0 then
+                            local norm = ns.NormalizeProfName(pName)
+                            if VALID_PROF_MAP[norm] then
+                                local prevMeta = FriendMetaDB and FriendMetaDB.players and FriendMetaDB.players[myName]
+                                local prevSkill = prevMeta and prevMeta.skills and prevMeta.skills[norm]
+                                local changed = (not prevSkill)
+                                    or (tonumber(prevSkill.rank) ~= tonumber(rank))
+                                    or (tonumber(prevSkill.maxRank) ~= tonumber(maxRank))
+                                if changed then
+                                    ns.UpdatePlayerMeta(myName, myClass, norm, rank, maxRank)
+                                    ns.SendSyncMessage(string.format("META:%s:%s:%s:%d:%d", myName, myClass or "", norm, rank, maxRank))
+                                end
+                            end
+                        end
+                    end
+                end
+            elseif GetNumSkillLines and GetSkillLineInfo then
+                local _, myClass = UnitClass("player")
+                for i = 1, (GetNumSkillLines() or 0) do
+                    local sName, isHeader, _, rank, _, _, maxRank = GetSkillLineInfo(i)
+                    if not isHeader and sName and sName ~= "" and maxRank and maxRank > 0 then
+                        local norm = ns.NormalizeProfName(sName)
+                        if VALID_PROF_MAP[norm] then
+                            local prevMeta = FriendMetaDB and FriendMetaDB.players and FriendMetaDB.players[myName]
+                            local prevSkill = prevMeta and prevMeta.skills and prevMeta.skills[norm]
+                            local changed = (not prevSkill)
+                                or (tonumber(prevSkill.rank) ~= tonumber(rank))
+                                or (tonumber(prevSkill.maxRank) ~= tonumber(maxRank))
+                            if changed then
+                                ns.UpdatePlayerMeta(myName, myClass, norm, rank, maxRank)
+                                ns.SendSyncMessage(string.format("META:%s:%s:%s:%d:%d", myName, myClass or "", norm, rank, maxRank))
+                            end
+                        end
+                    end
+                end
+            end
         end
 
     elseif event == "MAIL_SHOW" or event == "MAIL_INBOX_UPDATE" then
@@ -1039,6 +1172,9 @@ commFrame:SetScript("OnEvent", function(self, event, ...)
                 for itemID, qty in pairs(activeTradePlayerItems) do
                     ns.RecordOrderDelivery(activeTradePartner, itemID, qty)
                 end
+            end
+            if ns.RecordShoppingTradeDelivery then
+                ns.RecordShoppingTradeDelivery(activeTradePartner, activeTradePlayerItems)
             end
             activeTradePartner = nil
             activeTradePlayerItems = {}
@@ -1071,6 +1207,7 @@ commFrame:SetScript("OnEvent", function(self, event, ...)
             -- Die Identität kommt vom echten Absender des Addon-Whispers.
             if transportSender then
                 channelPeers[transportSender] = true
+                onlineMembers[transportSender] = true
                 ns.UpdatePlayerMeta(shortSender)
                 ns.SendSyncMessage("HI:" .. myFullName, transportSender)
                 SendFullStateToPeer(transportSender)
@@ -1080,6 +1217,7 @@ commFrame:SetScript("OnEvent", function(self, event, ...)
         elseif msgType == "HI" then
             if transportSender then
                 channelPeers[transportSender] = true
+                onlineMembers[transportSender] = true
                 SendFullStateToPeer(transportSender)
                 if ns.UpdateOptionsCommunityStatus then ns.UpdateOptionsCommunityStatus() end
             end
@@ -1233,21 +1371,32 @@ commFrame:SetScript("OnEvent", function(self, event, ...)
             local cancelOrderID = arg1 or ""
             local cancelRecipeID = tonumber(arg2)
             local requesterName = ns.NormalizeName(arg3 or shortSender)
+            local cancelCount = tonumber(arg4)
             if ns.RecordOrderTombstone and cancelOrderID ~= "" then
                 ns.RecordOrderTombstone(cancelOrderID, "CANCELED", requesterName, cancelRecipeID)
             end
             if IncomingOrders then
-                local removed = false
+                local changed = false
                 for idx = #IncomingOrders, 1, -1 do
                     local inOrder = IncomingOrders[idx]
                     if (cancelOrderID ~= "" and (inOrder.orderID == cancelOrderID or inOrder.lastOrderID == cancelOrderID))
                        or (ns.NormalizeName(inOrder.sender) == requesterName and tonumber(inOrder.recipeID) == cancelRecipeID) then
-                        table.remove(IncomingOrders, idx)
-                        removed = true
+                        local currentRem = tonumber(inOrder.count) or 0
+                        local currentTot = tonumber(inOrder.countOrdered) or currentRem
+                        if cancelCount and cancelCount > 0 and currentRem > cancelCount then
+                            inOrder.count = currentRem - cancelCount
+                            inOrder.countOrdered = math.max(1, currentTot - cancelCount)
+                        else
+                            table.remove(IncomingOrders, idx)
+                        end
+                        changed = true
+                        local rName = (ns.GetLocalizedRecipeName and ns.GetLocalizedRecipeName(inOrder.recipeID)) or ("Rezept #" .. tostring(cancelRecipeID or ""))
+                        print(string.format(L["MSG_ORDER_CANCELED_BY_SENDER"] or "|cFFFFFF00[BoisCraft]|r %s canceled their order for %s.",
+                            ns.GetColoredPlayerName(requesterName), rName))
                         break
                     end
                 end
-                if removed then
+                if changed then
                     ns.RunOutOfCombat(function()
                         if ns.UpdateOrdersList then ns.UpdateOrdersList() end
                     end, "UpdateOrdersCanceled")

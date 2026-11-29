@@ -550,7 +550,7 @@ function ns.UpdateOrdersList()
                     end
 
                     if targetCrafter ~= "" and targetCrafter ~= myName and ns.SendSyncMessage then
-                        ns.SendSyncMessage(string.format("CANCEL:%s:%d:%s", oID, rID, myName), targetCrafter)
+                        ns.SendSyncMessage(string.format("CANCEL:%s:%d:%s:%d", oID, rID, myName, tonumber(order.count) or 1), targetCrafter)
                     end
 
                     ns.UpdateOrdersList()

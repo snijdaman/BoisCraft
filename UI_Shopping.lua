@@ -281,6 +281,241 @@ local function AttachMaterialForCrafter(crafterName, itemID, reqQty, silent, sha
 end
 
 -- ============================================================================
+-- 2b. Automatisches Ablegen von Mats im Handelsfenster (TradeFrame)
+-- ============================================================================
+
+local function GetCurrentTradePartnerName()
+    if not TradeFrame or not TradeFrame:IsShown() then return nil end
+    local name = ns.GetFullPlayerName and ns.GetFullPlayerName("NPC")
+    if not name or name == "" then
+        if TradeFrameRecipientNameText and TradeFrameRecipientNameText.GetText then
+            name = TradeFrameRecipientNameText:GetText()
+        end
+    end
+    name = name and ns.NormalizeName(name) or ""
+    if name == "" then return nil end
+    return name
+end
+
+local function FindShoppingKeyForPartner(partnerName)
+    if not ShoppingList or not partnerName or partnerName == "" then return nil end
+    if ShoppingList[partnerName] then return partnerName end
+    local shortPartner = partnerName:match("^(%S+)")
+    for crafter, items in pairs(ShoppingList) do
+        if type(items) == "table" and next(items) then
+            local normCrafter = ns.NormalizeName(crafter)
+            if normCrafter == partnerName then
+                return crafter
+            end
+            if shortPartner and normCrafter == shortPartner and not normCrafter:find(" ") then
+                return crafter
+            end
+        end
+    end
+    return nil
+end
+
+local function GetCurrentTradePlayerItems()
+    local placed = {}
+    if not GetTradePlayerItemLink or not GetTradePlayerItemInfo then return placed end
+    local maxTradeSlots = MAX_TRADE_ITEMS and (MAX_TRADE_ITEMS - 1) or 6
+    for slot = 1, maxTradeSlots do
+        local link = GetTradePlayerItemLink(slot)
+        local itemID = link and tonumber(link:match("item:(%d+)"))
+        if itemID then
+            local _, _, quantity = GetTradePlayerItemInfo(slot)
+            placed[itemID] = (placed[itemID] or 0) + (tonumber(quantity) or 1)
+        end
+    end
+    return placed
+end
+
+function ns.PlaceShoppingMaterialsInTrade(explicitPartner, silent)
+    if not TradeFrame or not TradeFrame:IsShown() or not ClickTradeButton then
+        if not silent and explicitPartner then
+            print(string.format(L["MSG_OPEN_TRADE_FIRST"], ns.GetColoredPlayerName(explicitPartner)))
+        end
+        return 0
+    end
+
+    local partnerName = explicitPartner and ns.NormalizeName(explicitPartner) or GetCurrentTradePartnerName()
+    local currentPartner = GetCurrentTradePartnerName()
+    if explicitPartner and currentPartner and partnerName ~= currentPartner then
+        if not silent then
+            print(string.format(L["MSG_OPEN_TRADE_FIRST"], ns.GetColoredPlayerName(partnerName)))
+        end
+        return 0
+    end
+
+    local shopKey = FindShoppingKeyForPartner(partnerName)
+    if not shopKey or not ShoppingList or not ShoppingList[shopKey] then
+        return 0
+    end
+
+    local alreadyInTrade = GetCurrentTradePlayerItems()
+    local maxTradeSlots = MAX_TRADE_ITEMS and (MAX_TRADE_ITEMS - 1) or 6
+    local usedTradeSlots = {}
+
+    local function GetNextFreeTradeSlot()
+        for slot = 1, maxTradeSlots do
+            if not usedTradeSlots[slot] then
+                local link = GetTradePlayerItemLink and GetTradePlayerItemLink(slot)
+                if not link then
+                    usedTradeSlots[slot] = true
+                    return slot
+                end
+            end
+        end
+        return nil
+    end
+
+    local itemKeys = {}
+    for rawID, reqQty in pairs(ShoppingList[shopKey]) do
+        local numID = tonumber(rawID)
+        if numID and (tonumber(reqQty) or 0) > 0 then
+            table.insert(itemKeys, numID)
+        end
+    end
+    table.sort(itemKeys)
+
+    local placedStacks = 0
+    for _, itemID in ipairs(itemKeys) do
+        local totalReq = tonumber(ShoppingList[shopKey][itemID] or ShoppingList[shopKey][tostring(itemID)]) or 0
+        local inTrade = alreadyInTrade[itemID] or 0
+        local stillNeeded = math.max(0, totalReq - inTrade)
+
+        if stillNeeded > 0 then
+            -- 1. Durchgang: Stapel suchen, die kleiner oder genau passend sind
+            for bag = 0, 4 do
+                local numSlots = GetBagSlots(bag)
+                for slot = 1, numSlots do
+                    if stillNeeded <= 0 then break end
+                    local slotItemID, stackCount, isLocked = GetBagSlotInfo(bag, slot)
+                    if slotItemID == itemID and not isLocked and stackCount <= stillNeeded then
+                        local tradeSlot = GetNextFreeTradeSlot()
+                        if not tradeSlot then break end
+
+                        ClearCursor()
+                        PickupBagSlot(bag, slot)
+                        ClickTradeButton(tradeSlot)
+                        ClearCursor()
+
+                        stillNeeded = stillNeeded - stackCount
+                        placedStacks = placedStacks + 1
+                    end
+                end
+            end
+
+            -- 2. Durchgang: Größeren Stapel exakt teilen
+            if stillNeeded > 0 then
+                for bag = 0, 4 do
+                    local numSlots = GetBagSlots(bag)
+                    for slot = 1, numSlots do
+                        local slotItemID, stackCount, isLocked = GetBagSlotInfo(bag, slot)
+                        if slotItemID == itemID and not isLocked and stackCount > stillNeeded then
+                            local tradeSlot = GetNextFreeTradeSlot()
+                            if tradeSlot then
+                                ClearCursor()
+                                SplitBagSlot(bag, slot, stillNeeded)
+                                ClickTradeButton(tradeSlot)
+                                ClearCursor()
+
+                                stillNeeded = 0
+                                placedStacks = placedStacks + 1
+                            end
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if placedStacks > 0 and not silent then
+        print(string.format(L["MSG_SHOPPING_TRADE_PLACED"], placedStacks, ns.GetColoredPlayerName(shopKey)))
+    end
+    return placedStacks
+end
+
+function ns.RecordShoppingTradeDelivery(partnerName, tradedItems)
+    if not ShoppingList or not tradedItems then return end
+    local shopKey = FindShoppingKeyForPartner(ns.NormalizeName(partnerName or ""))
+    if not shopKey or not ShoppingList[shopKey] then return end
+
+    local listChanged = false
+    for itemID, tradedQty in pairs(tradedItems) do
+        local currentReq = ShoppingList[shopKey][itemID] or ShoppingList[shopKey][tostring(itemID)]
+        if currentReq and currentReq > 0 then
+            local remaining = currentReq - (tonumber(tradedQty) or 1)
+            ShoppingList[shopKey][tostring(itemID)] = nil
+            if remaining <= 0 then
+                ShoppingList[shopKey][itemID] = nil
+            else
+                ShoppingList[shopKey][itemID] = remaining
+            end
+            listChanged = true
+        end
+    end
+
+    local anyRemaining = false
+    for _, cnt in pairs(ShoppingList[shopKey]) do
+        if cnt and cnt > 0 then anyRemaining = true break end
+    end
+    if not anyRemaining then
+        ShoppingList[shopKey] = nil
+    end
+
+    if listChanged then
+        print(string.format(L["MSG_SHOPPING_TRADE_DONE"], ns.GetColoredPlayerName(shopKey)))
+        ns.RunOutOfCombat(ns.UpdateShoppingListView, "UpdateShoppingAfterTrade")
+    end
+end
+
+if TradeFrame then
+    local tradeMatsBtn = CreateFrame("Button", "BoisCraftTradeMatsBtn", TradeFrame, "UIPanelButtonTemplate")
+    tradeMatsBtn:SetSize(155, 22)
+    tradeMatsBtn:SetPoint("BOTTOMLEFT", TradeFrame, "TOPLEFT", 12, 2)
+    tradeMatsBtn:SetText(L["BTN_TRADE_MATS_FRAME"] or "BoisCraft: Place Mats")
+    tradeMatsBtn:Hide()
+    tradeMatsBtn:SetScript("OnClick", function()
+        ns.PlaceShoppingMaterialsInTrade(nil, false)
+    end)
+
+    local function UpdateTradeMatsButtonAndAutoPlace(autoPlace)
+        local partnerName = GetCurrentTradePartnerName()
+        local shopKey = FindShoppingKeyForPartner(partnerName)
+        if shopKey then
+            tradeMatsBtn:SetText(L["BTN_TRADE_MATS_FRAME"] or "BoisCraft: Place Mats")
+            tradeMatsBtn:Show()
+            if autoPlace then
+                ns.PlaceShoppingMaterialsInTrade(shopKey, false)
+            end
+        else
+            tradeMatsBtn:Hide()
+        end
+    end
+
+    local tradeAutoFrame = CreateFrame("Frame")
+    tradeAutoFrame:RegisterEvent("TRADE_SHOW")
+    tradeAutoFrame:RegisterEvent("TRADE_CLOSED")
+    tradeAutoFrame:SetScript("OnEvent", function(_, evt)
+        if evt == "TRADE_SHOW" then
+            UpdateTradeMatsButtonAndAutoPlace(true)
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.15, function()
+                    if TradeFrame and TradeFrame:IsShown() then
+                        local placed = GetCurrentTradePlayerItems()
+                        UpdateTradeMatsButtonAndAutoPlace(next(placed) == nil)
+                    end
+                end)
+            end
+        elseif evt == "TRADE_CLOSED" then
+            tradeMatsBtn:Hide()
+        end
+    end)
+end
+
+-- ============================================================================
 -- 3. UI-Elemente: Liste-leeren-Button & Scrollbereich
 -- ============================================================================
 
@@ -369,6 +604,11 @@ function ns.UpdateShoppingListView()
                 headerRow.mailAllBtn:SetSize(165, 22)
                 headerRow.mailAllBtn:SetPoint("RIGHT", headerRow, "RIGHT", -4, 0)
             end
+            if not headerRow.tradeAllBtn then
+                headerRow.tradeAllBtn = CreateFrame("Button", nil, headerRow, "UIPanelButtonTemplate")
+                headerRow.tradeAllBtn:SetSize(125, 22)
+                headerRow.tradeAllBtn:SetPoint("RIGHT", headerRow.mailAllBtn, "LEFT", -6, 0)
+            end
 
             if headerRow.iconBtn then headerRow.iconBtn:Hide() end
             if headerRow.sendBtn then headerRow.sendBtn:Hide() end
@@ -379,6 +619,12 @@ function ns.UpdateShoppingListView()
             local coloredCrafter = ns.GetColoredPlayerName(crafter)
             headerRow.headerText:SetText(string.format(L["SHOPPING_HEADER"], coloredCrafter))
             headerRow.headerText:Show()
+
+            headerRow.tradeAllBtn:SetText(L["BTN_TRADE_MATS"] or "In Handel legen")
+            headerRow.tradeAllBtn:Show()
+            headerRow.tradeAllBtn:SetScript("OnClick", function()
+                ns.PlaceShoppingMaterialsInTrade(crafter, false)
+            end)
 
             headerRow.mailAllBtn:SetText(L["BTN_MAIL_ORDER"])
             headerRow.mailAllBtn:Show()
@@ -425,6 +671,7 @@ function ns.UpdateShoppingListView()
 
                 if row.headerText then row.headerText:Hide() end
                 if row.mailAllBtn then row.mailAllBtn:Hide() end
+                if row.tradeAllBtn then row.tradeAllBtn:Hide() end
 
                 if not row.bg then
                     row.bg = row:CreateTexture(nil, "BACKGROUND")
@@ -548,6 +795,7 @@ function ns.UpdateShoppingListView()
         emptyRow.headerText:SetText(L["NO_SHOPPING_ITEMS"])
         emptyRow.headerText:Show()
         if emptyRow.mailAllBtn then emptyRow.mailAllBtn:Hide() end
+        if emptyRow.tradeAllBtn then emptyRow.tradeAllBtn:Hide() end
         if emptyRow.iconBtn then emptyRow.iconBtn:Hide() end
         if emptyRow.sendBtn then emptyRow.sendBtn:Hide() end
         if emptyRow.doneBtn then emptyRow.doneBtn:Hide() end

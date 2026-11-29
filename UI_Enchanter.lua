@@ -659,6 +659,36 @@ EnchantBtn:SetScript("OnClick", function()
     end
 end)
 
+local function AutoConfirmReplacePopup(which)
+    if which ~= "REPLACE_ENCHANT" and which ~= "TRADE_REPLACE_ENCHANT" then return end
+    local now = GetTime and GetTime() or 0
+    if now > autoConfirmUntil then return end
+
+    if ReplaceEnchant then
+        pcall(ReplaceEnchant)
+    end
+    local dialog = StaticPopup_FindVisible and StaticPopup_FindVisible(which)
+    if dialog and dialog.button1 and dialog.button1.Click then
+        pcall(dialog.button1.Click, dialog.button1)
+    end
+    if StaticPopup_Hide then
+        pcall(StaticPopup_Hide, which)
+    end
+end
+
+if hooksecurefunc and StaticPopup_Show then
+    hooksecurefunc("StaticPopup_Show", function(which)
+        if which == "REPLACE_ENCHANT" or which == "TRADE_REPLACE_ENCHANT" then
+            AutoConfirmReplacePopup(which)
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0, function()
+                    AutoConfirmReplacePopup(which)
+                end)
+            end
+        end
+    end)
+end
+
 local enchEventFrame = CreateFrame("Frame")
 enchEventFrame:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
 enchEventFrame:RegisterEvent("REPLACE_ENCHANT")
@@ -667,14 +697,12 @@ enchEventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
 enchEventFrame:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 
 enchEventFrame:SetScript("OnEvent", function(_, event, arg1, _, arg3)
-    if (event == "REPLACE_ENCHANT" or event == "TRADE_REPLACE_ENCHANT") then
-        local now = GetTime and GetTime() or 0
-        if now <= autoConfirmUntil and ReplaceEnchant then
-            pcall(ReplaceEnchant)
-            if StaticPopup_Hide then
-                pcall(StaticPopup_Hide, "REPLACE_ENCHANT")
-                pcall(StaticPopup_Hide, "TRADE_REPLACE_ENCHANT")
-            end
+    if event == "REPLACE_ENCHANT" or event == "TRADE_REPLACE_ENCHANT" then
+        AutoConfirmReplacePopup(event)
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0, function()
+                AutoConfirmReplacePopup(event)
+            end)
         end
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         if arg1 == "player" and selectedRecipeID and tonumber(arg3) == tonumber(selectedRecipeID) and remainingEnchants > 0 then

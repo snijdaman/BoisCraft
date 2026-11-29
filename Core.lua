@@ -32,6 +32,7 @@ function ns.EnsureSavedVariables()
     BoisCraftSettings.channelName = BoisCraftSettings.channelName or "boisrezepte"
     BoisCraftSettings.language = BoisCraftSettings.language or "AUTO"
     BoisCraftSettings.myAlts = BoisCraftSettings.myAlts or {}
+    BoisCraftSettings.cachedCommunityPeers = BoisCraftSettings.cachedCommunityPeers or {}
     BoisCraftSettings.minimap = BoisCraftSettings.minimap or {
         minimapPos = BoisCraftSettings.minimapPos or 190,
         hide = false,
