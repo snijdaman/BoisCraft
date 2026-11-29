@@ -37,6 +37,13 @@ local CATEGORY_FILTERS = {
     { key = "OTHER",      locale = "FILTER_CAT_OTHER" },
 }
 
+local QUALITY_FILTERS = {
+    { min = 0, locale = "FILTER_QUAL_ALL" },
+    { min = 2, locale = "FILTER_QUAL_2" },
+    { min = 3, locale = "FILTER_QUAL_3" },
+    { min = 4, locale = "FILTER_QUAL_4" },
+}
+
 local SLOT_FILTERS = {
     { key = "ALL",      locale = "FILTER_SLOT_ALL" },
     { key = "HEAD",     locale = "FILTER_SLOT_HEAD",     equipLocs = { INVTYPE_HEAD = true },                           nameWords = { "head", "helm", "kopf" } },
