@@ -167,31 +167,42 @@ function ns.CompleteIncomingOrderByIndex(orderIndex)
     local order = IncomingOrders[orderIndex]
     local sender = (ns.NormalizeName and ns.NormalizeName(order.sender)) or order.sender or ""
     local myName = (ns.GetFullPlayerName and ns.GetFullPlayerName("player")) or UnitName("player") or ""
-    local oID = order.lastOrderID or order.orderID or ""
-    local firstOID = order.orderID or ""
     local rID = tonumber(order.recipeID) or 0
+
+    local idSet = {}
+    local idsToClose = {}
+    local function AddID(id)
+        if id and id ~= "" and not idSet[id] then
+            idSet[id] = true
+            table.insert(idsToClose, id)
+        end
+    end
+    AddID(order.orderID)
+    AddID(order.lastOrderID)
+    if type(order.allOrderIDs) == "table" then
+        for _, id in ipairs(order.allOrderIDs) do AddID(id) end
+    end
 
     table.remove(IncomingOrders, orderIndex)
 
     if ns.RecordOrderTombstone then
-        if oID ~= "" then ns.RecordOrderTombstone(oID, "DONE", sender, rID) end
-        if firstOID ~= "" and firstOID ~= oID then ns.RecordOrderTombstone(firstOID, "DONE", sender, rID) end
+        for _, id in ipairs(idsToClose) do
+            ns.RecordOrderTombstone(id, "DONE", sender, rID)
+        end
     end
 
-    if PendingOrders and (oID ~= "" or firstOID ~= "") then
+    if PendingOrders and #idsToClose > 0 then
         for pIdx = #PendingOrders, 1, -1 do
             local pID = PendingOrders[pIdx].orderID
-            if pID == oID or pID == firstOID then
+            if pID and idSet[pID] then
                 table.remove(PendingOrders, pIdx)
-                break
             end
         end
     end
 
     if sender ~= "" and sender ~= myName and ns.SendSyncMessage then
-        ns.SendSyncMessage(string.format("DONE:%s:%d:%s", oID, rID, myName), sender)
-        if firstOID ~= "" and firstOID ~= oID then
-            ns.SendSyncMessage(string.format("DONE:%s:%d:%s", firstOID, rID, myName), sender)
+        for _, id in ipairs(idsToClose) do
+            ns.SendSyncMessage(string.format("DONE:%s:%d:%s", id, rID, myName), sender)
         end
     end
 end
@@ -203,14 +214,28 @@ function ns.RecordOrderDelivery(recipient, itemID, sentQty)
     sentQty = tonumber(sentQty) or 1
     if not recipient or recipient == "" or not itemID or not IncomingOrders then return end
 
+    local sentItemName = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID))
+        or (GetItemInfo and GetItemInfo(itemID))
     local myName = (ns.GetFullPlayerName and ns.GetFullPlayerName("player")) or UnitName("player") or ""
     for i = #IncomingOrders, 1, -1 do
         local order = IncomingOrders[i]
         local orderSender = (ns.NormalizeName and ns.NormalizeName(order.sender)) or order.sender
         local orderCrafter = (ns.NormalizeName and ns.NormalizeName(order.crafter)) or order.crafter
         local outItemID = ns.GetItemIDForRecipe and ns.GetItemIDForRecipe(order.recipeID)
+        if not outItemID and ns.GetRecipeRequiredReagents then
+            ns.GetRecipeRequiredReagents(order.recipeID)
+            outItemID = ns.GetItemIDForRecipe and ns.GetItemIDForRecipe(order.recipeID)
+        end
 
-        if orderSender == recipient and (not orderCrafter or orderCrafter == "" or orderCrafter == myName) and outItemID == itemID then
+        local matchesItem = (outItemID == itemID) or (tonumber(order.recipeID) == itemID)
+        if not matchesItem and not outItemID and sentItemName and ns.GetLocalizedRecipeName then
+            local recName = ns.GetLocalizedRecipeName(order.recipeID)
+            if recName and recName == sentItemName then
+                matchesItem = true
+            end
+        end
+
+        if orderSender == recipient and (not orderCrafter or orderCrafter == "" or orderCrafter == myName) and matchesItem then
             local totalOrdered = tonumber(order.countOrdered) or ((tonumber(order.count) or 0) + (tonumber(order.countCrafted) or 0))
             if totalOrdered <= 0 then totalOrdered = 1 end
             local rName = (ns.GetLocalizedRecipeName and ns.GetLocalizedRecipeName(order.recipeID)) or ("Item #" .. itemID)

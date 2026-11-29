@@ -19,8 +19,14 @@ local expandedProfessions = {}
 local searchFilterText = ""
 local filterOnlyCraftable = false
 local filterCategory = "ALL"
+local filterSlot = "ALL"
+local filterStat = "ALL"
 local filterMinQuality = 0
 local filterOnlyOnline = false
+
+local recipeTooltipSearchCache = {}
+local FilterScanTooltip = CreateFrame("GameTooltip", "BoisCraftFilterScanTooltip", nil, "GameTooltipTemplate")
+FilterScanTooltip:SetOwner(WorldFrame, "ANCHOR_NONE")
 
 local CATEGORY_FILTERS = {
     { key = "ALL",        locale = "FILTER_CAT_ALL" },
@@ -31,11 +37,33 @@ local CATEGORY_FILTERS = {
     { key = "OTHER",      locale = "FILTER_CAT_OTHER" },
 }
 
-local QUALITY_FILTERS = {
-    { min = 0, locale = "FILTER_QUAL_ALL" },
-    { min = 2, locale = "FILTER_QUAL_2" },
-    { min = 3, locale = "FILTER_QUAL_3" },
-    { min = 4, locale = "FILTER_QUAL_4" },
+local SLOT_FILTERS = {
+    { key = "ALL",      locale = "FILTER_SLOT_ALL" },
+    { key = "HEAD",     locale = "FILTER_SLOT_HEAD",     equipLocs = { INVTYPE_HEAD = true },                           nameWords = { "head", "helm", "kopf" } },
+    { key = "SHOULDER", locale = "FILTER_SLOT_SHOULDER", equipLocs = { INVTYPE_SHOULDER = true },                       nameWords = { "shoulder", "schulter" } },
+    { key = "BACK",     locale = "FILTER_SLOT_BACK",     equipLocs = { INVTYPE_CLOAK = true },                          nameWords = { "cloak", "umhang", "rücken" } },
+    { key = "CHEST",    locale = "FILTER_SLOT_CHEST",    equipLocs = { INVTYPE_CHEST = true, INVTYPE_ROBE = true },     nameWords = { "chest", "brust" } },
+    { key = "WRIST",    locale = "FILTER_SLOT_WRIST",    equipLocs = { INVTYPE_WRIST = true },                          nameWords = { "bracer", "wrist", "armschiene" } },
+    { key = "HANDS",    locale = "FILTER_SLOT_HANDS",    equipLocs = { INVTYPE_HAND = true },                           nameWords = { "glove", "handschuh", "hände" } },
+    { key = "WAIST",    locale = "FILTER_SLOT_WAIST",    equipLocs = { INVTYPE_WAIST = true },                          nameWords = { "belt", "waist", "gürtel" } },
+    { key = "LEGS",     locale = "FILTER_SLOT_LEGS",     equipLocs = { INVTYPE_LEGS = true },                           nameWords = { "leg", "pants", "hose", "bein" } },
+    { key = "FEET",     locale = "FILTER_SLOT_FEET",     equipLocs = { INVTYPE_FEET = true },                           nameWords = { "boot", "feet", "stiefel", "fuß" } },
+    { key = "WEAPON",   locale = "FILTER_SLOT_WEAPON",   equipLocs = { INVTYPE_WEAPON = true, INVTYPE_2HWEAPON = true, INVTYPE_WEAPONMAINHAND = true, INVTYPE_RANGED = true, INVTYPE_THROWN = true }, nameWords = { "weapon", "waffe", "2h", "zweihand" } },
+    { key = "SHIELD",   locale = "FILTER_SLOT_SHIELD",   equipLocs = { INVTYPE_SHIELD = true, INVTYPE_WEAPONOFFHAND = true, INVTYPE_HOLDABLE = true }, nameWords = { "shield", "schild" } },
+    { key = "JEWELRY",  locale = "FILTER_SLOT_JEWELRY",  equipLocs = { INVTYPE_NECK = true, INVTYPE_FINGER = true, INVTYPE_TRINKET = true }, nameWords = { "ring", "amulett", "hals" } },
+}
+
+local STAT_FILTERS = {
+    { key = "ALL",       locale = "FILTER_STAT_ALL",       btn = "Stats: All" },
+    { key = "STR",       locale = "FILTER_STAT_STR",       btn = "Stats: Str",     patterns = { "strength", "stärke" } },
+    { key = "AGI",       locale = "FILTER_STAT_AGI",       btn = "Stats: Agi",     patterns = { "agility", "beweglichkeit" } },
+    { key = "STA",       locale = "FILTER_STAT_STA",       btn = "Stats: Sta",     patterns = { "stamina", "ausdauer" } },
+    { key = "INT",       locale = "FILTER_STAT_INT",       btn = "Stats: Int",     patterns = { "intellect", "intelligenz" } },
+    { key = "SPI",       locale = "FILTER_STAT_SPI",       btn = "Stats: Spi",     patterns = { "spirit", "willenskraft" } },
+    { key = "AP_CRIT",   locale = "FILTER_STAT_AP_CRIT",   btn = "Stats: AP/Crit", patterns = { "attack power", "angriffskraft", "critical", "kritisch", "chance to hit", "trefferwertung" } },
+    { key = "SPELL",     locale = "FILTER_STAT_SPELL",     btn = "Stats: Spell",   patterns = { "spell", "zauber", "healing", "heilung" } },
+    { key = "HEAL_MANA", locale = "FILTER_STAT_HEAL_MANA", btn = "Stats: HP/Mana", patterns = { "restores", "stellt", "mana", "health", "gesundheit" } },
+    { key = "DEF_RES",   locale = "FILTER_STAT_DEF_RES",   btn = "Stats: Def/Res", patterns = { "resistance", "widerstand", "defense", "verteidigung", "armor", "rüstung" } },
 }
 
 local function HasAnyActiveRecipeFilter()
@@ -43,7 +71,40 @@ local function HasAnyActiveRecipeFilter()
         or filterOnlyCraftable
         or filterOnlyOnline
         or (filterCategory ~= "ALL")
+        or (filterSlot ~= "ALL")
+        or (filterStat ~= "ALL")
         or (filterMinQuality > 0)
+end
+
+local function GetRecipeTooltipSearchText(recipeID)
+    if recipeTooltipSearchCache[recipeID] ~= nil then
+        return recipeTooltipSearchCache[recipeID]
+    end
+    FilterScanTooltip:ClearLines()
+    local outItemID = ns.GetItemIDForRecipe and ns.GetItemIDForRecipe(recipeID)
+    if outItemID then
+        FilterScanTooltip:SetItemByID(outItemID)
+    elseif FilterScanTooltip.SetRecipeResultItem then
+        pcall(FilterScanTooltip.SetRecipeResultItem, FilterScanTooltip, recipeID)
+    elseif FilterScanTooltip.SetSpellByID then
+        pcall(FilterScanTooltip.SetSpellByID, FilterScanTooltip, recipeID)
+    end
+
+    local parts = {}
+    for i = 1, FilterScanTooltip:NumLines() do
+        local leftFont = _G["BoisCraftFilterScanTooltipTextLeft" .. i]
+        if leftFont then
+            local t = leftFont:GetText()
+            if t and t ~= "" and not t:find("^%[BoisCraft%]") then
+                table.insert(parts, t:lower())
+            end
+        end
+    end
+    local combined = table.concat(parts, " ")
+    if #parts > 0 then
+        recipeTooltipSearchCache[recipeID] = combined
+    end
+    return combined
 end
 
 local function RecipeHasOnlineCrafter(recipeID)
@@ -59,29 +120,75 @@ local function RecipeHasOnlineCrafter(recipeID)
     return false
 end
 
-local function GetRecipeItemClassAndQuality(recipeID)
+local function GetRecipeItemMeta(recipeID)
     local outItemID = ns.GetItemIDForRecipe and ns.GetItemIDForRecipe(recipeID)
-    if not outItemID then return nil, nil, nil end
-    local classID, quality = nil, nil
+    if not outItemID then return nil, nil, nil, nil end
+    local equipLoc, classID, quality = nil, nil, nil
     if C_Item and C_Item.GetItemInfoInstant then
-        local _, _, _, _, _, cID = C_Item.GetItemInfoInstant(outItemID)
+        local _, _, _, eLoc, _, cID = C_Item.GetItemInfoInstant(outItemID)
+        equipLoc = eLoc
         classID = cID
     end
     if C_Item and C_Item.GetItemInfo then
-        local _, _, q, _, _, _, _, _, _, _, _, cID = C_Item.GetItemInfo(outItemID)
+        local _, _, q, _, _, _, _, _, eLoc, _, _, cID = C_Item.GetItemInfo(outItemID)
         quality = q
+        equipLoc = equipLoc or eLoc
         classID = classID or cID
     elseif GetItemInfo then
-        local _, _, q, _, _, _, _, _, _, _, _, cID = GetItemInfo(outItemID)
+        local _, _, q, _, _, _, _, _, eLoc, _, _, cID = GetItemInfo(outItemID)
         quality = q
+        equipLoc = equipLoc or eLoc
         classID = classID or cID
     end
-    return outItemID, classID, quality
+    return outItemID, classID, quality, equipLoc
+end
+
+local function MatchesSlotFilter(recipeID, rName, outItemID, equipLoc)
+    if filterSlot == "ALL" then return true end
+    local slotDef = nil
+    for _, s in ipairs(SLOT_FILTERS) do
+        if s.key == filterSlot then slotDef = s break end
+    end
+    if not slotDef then return true end
+
+    if outItemID and equipLoc and equipLoc ~= "" then
+        return slotDef.equipLocs[equipLoc] == true
+    end
+
+    -- Fallback für Verzauberungen (ohne Output-Item): anhand des Namens zuordnen
+    if not outItemID and rName and slotDef.nameWords then
+        local lowerName = rName:lower()
+        for _, w in ipairs(slotDef.nameWords) do
+            if lowerName:find(w, 1, true) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function MatchesStatFilter(recipeID, rName)
+    if filterStat == "ALL" then return true end
+    local statDef = nil
+    for _, st in ipairs(STAT_FILTERS) do
+        if st.key == filterStat then statDef = st break end
+    end
+    if not statDef or not statDef.patterns then return true end
+
+    local hay = (rName and rName:lower() or "") .. " " .. GetRecipeTooltipSearchText(recipeID)
+    for _, pat in ipairs(statDef.patterns) do
+        if hay:find(pat, 1, true) then
+            return true
+        end
+    end
+    return false
 end
 
 local function MatchesCatalogRecipeFilters(recipeID, rName, hasMats)
     if searchFilterText ~= "" then
-        if not rName or not rName:lower():find(searchFilterText, 1, true) then
+        local nameMatch = rName and rName:lower():find(searchFilterText, 1, true)
+        local tipMatch = (not nameMatch) and GetRecipeTooltipSearchText(recipeID):find(searchFilterText, 1, true)
+        if not nameMatch and not tipMatch then
             return false
         end
     end
@@ -91,8 +198,8 @@ local function MatchesCatalogRecipeFilters(recipeID, rName, hasMats)
     if filterOnlyOnline and not RecipeHasOnlineCrafter(recipeID) then
         return false
     end
-    if filterCategory ~= "ALL" or filterMinQuality > 0 then
-        local outItemID, classID, quality = GetRecipeItemClassAndQuality(recipeID)
+    if filterCategory ~= "ALL" or filterMinQuality > 0 or filterSlot ~= "ALL" then
+        local outItemID, classID, quality, equipLoc = GetRecipeItemMeta(recipeID)
         if filterCategory ~= "ALL" then
             if filterCategory == "OTHER" then
                 if outItemID and (classID == 0 or classID == 1 or classID == 2 or classID == 4) then
@@ -113,6 +220,12 @@ local function MatchesCatalogRecipeFilters(recipeID, rName, hasMats)
                 return false
             end
         end
+        if not MatchesSlotFilter(recipeID, rName, outItemID, equipLoc) then
+            return false
+        end
+    end
+    if not MatchesStatFilter(recipeID, rName) then
+        return false
     end
     return true
 end
@@ -487,80 +600,202 @@ CraftableCheck:SetScript("OnClick", function(self)
     ns.DisplayRecipesForProfession(ns.selectedProfession)
 end)
 
--- Zweite Filterzeile: Kategorie, Qualität & Nur-Online-Crafter
-local CategoryFilterBtn = CreateFrame("Button", "BoisCraftCategoryFilterBtn", CatalogView, "UIPanelButtonTemplate")
-CategoryFilterBtn:SetSize(98, 20)
-CategoryFilterBtn:SetPoint("TOPLEFT", CatalogView, "TOPLEFT", 226, -61)
-CategoryFilterBtn:SetText(L["FILTER_CAT_ALL"] or "All Types")
+-- Eigenes, Client-unabhängiges Popup-Menü auf TOOLTIP-Strata (funktioniert immer über MainFrame)
+local FilterPopupMenu = CreateFrame("Frame", "BoisCraftCatalogFilterPopup", UIParent, "BackdropTemplate")
+FilterPopupMenu:SetFrameStrata("TOOLTIP")
+FilterPopupMenu:SetClampedToScreen(true)
+FilterPopupMenu:EnableMouse(true)
+FilterPopupMenu:SetBackdrop({
+    bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+    tile = true, tileSize = 16, edgeSize = 14,
+    insets = { left = 4, right = 4, top = 4, bottom = 4 }
+})
+FilterPopupMenu:Hide()
 
-local CategoryMenuFrame = CreateFrame("Frame", "BoisCraftCategoryMenuFrame", UIParent, "UIDropDownMenuTemplate")
+local FilterPopupCloseCatcher = CreateFrame("Button", nil, UIParent)
+FilterPopupCloseCatcher:SetAllPoints(UIParent)
+FilterPopupCloseCatcher:SetFrameStrata("FULLSCREEN_DIALOG")
+FilterPopupCloseCatcher:Hide()
+FilterPopupCloseCatcher:SetScript("OnClick", function()
+    FilterPopupMenu:Hide()
+    FilterPopupCloseCatcher:Hide()
+end)
+
+local filterPopupRows = {}
+local filterPopupOwner = nil
+
+local function ShowCatalogFilterMenu(anchorBtn, entries, isCheckedFn, onSelectFn)
+    if FilterPopupMenu:IsShown() and filterPopupOwner == anchorBtn then
+        FilterPopupMenu:Hide()
+        FilterPopupCloseCatcher:Hide()
+        filterPopupOwner = nil
+        return
+    end
+    filterPopupOwner = anchorBtn
+
+    for _, r in ipairs(filterPopupRows) do r:Hide() end
+
+    local maxWidth = 140
+    local y = 6
+    for idx, entry in ipairs(entries) do
+        local row = filterPopupRows[idx]
+        if not row then
+            row = CreateFrame("Button", nil, FilterPopupMenu)
+            row:SetHeight(20)
+            row.hl = row:CreateTexture(nil, "HIGHLIGHT")
+            row.hl:SetAllPoints()
+            row.hl:SetColorTexture(1, 0.82, 0, 0.2)
+            row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            row.text:SetPoint("LEFT", row, "LEFT", 8, 0)
+            row.text:SetJustifyH("LEFT")
+            filterPopupRows[idx] = row
+        end
+
+        local label = (entry.locale and L[entry.locale]) or entry.key or tostring(entry.min)
+        local checked = isCheckedFn(entry)
+        local prefix = checked and "|cFF00FF00•|r " or "   "
+        row.text:SetText(prefix .. label)
+        local w = (row.text:GetStringWidth() or 100) + 24
+        if w > maxWidth then maxWidth = w end
+
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", FilterPopupMenu, "TOPLEFT", 6, -y)
+        row:SetScript("OnClick", function()
+            FilterPopupMenu:Hide()
+            FilterPopupCloseCatcher:Hide()
+            filterPopupOwner = nil
+            onSelectFn(entry)
+        end)
+        row:Show()
+        y = y + 20
+    end
+
+    for idx = 1, #entries do
+        filterPopupRows[idx]:SetWidth(maxWidth - 12)
+    end
+
+    FilterPopupMenu:SetSize(maxWidth, y + 6)
+    FilterPopupMenu:ClearAllPoints()
+    FilterPopupMenu:SetPoint("TOPLEFT", anchorBtn, "BOTTOMLEFT", 0, -2)
+    FilterPopupCloseCatcher:Show()
+    FilterPopupMenu:Show()
+end
+
+local function SetCompactButtonLabel(btn, text)
+    btn:SetText(text)
+    local fs = btn:GetFontString()
+    if fs then
+        fs:SetWidth(btn:GetWidth() - 12)
+        if fs.SetWordWrap then fs:SetWordWrap(false) end
+    end
+end
+
+-- Zweite Filterzeile: Kategorie, Slot & Qualität
+local CategoryFilterBtn = CreateFrame("Button", "BoisCraftCategoryFilterBtn", CatalogView, "UIPanelButtonTemplate")
+CategoryFilterBtn:SetSize(88, 20)
+CategoryFilterBtn:SetPoint("TOPLEFT", CatalogView, "TOPLEFT", 226, -61)
 
 local function UpdateCategoryButtonText()
     for _, cat in ipairs(CATEGORY_FILTERS) do
         if cat.key == filterCategory then
-            CategoryFilterBtn:SetText(L[cat.locale] or cat.key)
+            SetCompactButtonLabel(CategoryFilterBtn, L[cat.locale] or cat.key)
             return
         end
     end
 end
+UpdateCategoryButtonText()
 
 CategoryFilterBtn:SetScript("OnClick", function(self)
-    if not UIDropDownMenu_Initialize or not ToggleDropDownMenu then return end
-    UIDropDownMenu_Initialize(CategoryMenuFrame, function(_, level)
-        for _, cat in ipairs(CATEGORY_FILTERS) do
-            local info = UIDropDownMenu_CreateInfo()
-            info.text = L[cat.locale] or cat.key
-            info.checked = (filterCategory == cat.key)
-            info.func = function()
-                filterCategory = cat.key
-                UpdateCategoryButtonText()
-                ns.RenderProfessions()
-                ns.DisplayRecipesForProfession(ns.selectedProfession)
-            end
-            UIDropDownMenu_AddButton(info, level)
+    ShowCatalogFilterMenu(self, CATEGORY_FILTERS, function(cat)
+        return filterCategory == cat.key
+    end, function(cat)
+        filterCategory = cat.key
+        UpdateCategoryButtonText()
+        ns.RenderProfessions()
+        ns.DisplayRecipesForProfession(ns.selectedProfession)
+    end)
+end)
+
+local SlotFilterBtn = CreateFrame("Button", "BoisCraftSlotFilterBtn", CatalogView, "UIPanelButtonTemplate")
+SlotFilterBtn:SetSize(88, 20)
+SlotFilterBtn:SetPoint("LEFT", CategoryFilterBtn, "RIGHT", 4, 0)
+
+local function UpdateSlotButtonText()
+    for _, s in ipairs(SLOT_FILTERS) do
+        if s.key == filterSlot then
+            SetCompactButtonLabel(SlotFilterBtn, L[s.locale] or s.key)
+            return
         end
-    end, "MENU")
-    ToggleDropDownMenu(1, nil, CategoryMenuFrame, self, 0, 0)
+    end
+end
+UpdateSlotButtonText()
+
+SlotFilterBtn:SetScript("OnClick", function(self)
+    ShowCatalogFilterMenu(self, SLOT_FILTERS, function(s)
+        return filterSlot == s.key
+    end, function(s)
+        filterSlot = s.key
+        UpdateSlotButtonText()
+        ns.RenderProfessions()
+        ns.DisplayRecipesForProfession(ns.selectedProfession)
+    end)
 end)
 
 local QualityFilterBtn = CreateFrame("Button", "BoisCraftQualityFilterBtn", CatalogView, "UIPanelButtonTemplate")
-QualityFilterBtn:SetSize(92, 20)
-QualityFilterBtn:SetPoint("LEFT", CategoryFilterBtn, "RIGHT", 4, 0)
-QualityFilterBtn:SetText(L["FILTER_QUAL_ALL"] or "Quality: All")
-
-local QualityMenuFrame = CreateFrame("Frame", "BoisCraftQualityMenuFrame", UIParent, "UIDropDownMenuTemplate")
+QualityFilterBtn:SetSize(86, 20)
+QualityFilterBtn:SetPoint("LEFT", SlotFilterBtn, "RIGHT", 4, 0)
 
 local function UpdateQualityButtonText()
     for _, q in ipairs(QUALITY_FILTERS) do
         if q.min == filterMinQuality then
-            QualityFilterBtn:SetText(L[q.locale] or "All")
+            SetCompactButtonLabel(QualityFilterBtn, L[q.locale] or "All")
             return
         end
     end
 end
+UpdateQualityButtonText()
 
 QualityFilterBtn:SetScript("OnClick", function(self)
-    if not UIDropDownMenu_Initialize or not ToggleDropDownMenu then return end
-    UIDropDownMenu_Initialize(QualityMenuFrame, function(_, level)
-        for _, q in ipairs(QUALITY_FILTERS) do
-            local info = UIDropDownMenu_CreateInfo()
-            info.text = L[q.locale] or "All"
-            info.checked = (filterMinQuality == q.min)
-            info.func = function()
-                filterMinQuality = q.min
-                UpdateQualityButtonText()
-                ns.RenderProfessions()
-                ns.DisplayRecipesForProfession(ns.selectedProfession)
-            end
-            UIDropDownMenu_AddButton(info, level)
+    ShowCatalogFilterMenu(self, QUALITY_FILTERS, function(q)
+        return filterMinQuality == q.min
+    end, function(q)
+        filterMinQuality = q.min
+        UpdateQualityButtonText()
+        ns.RenderProfessions()
+        ns.DisplayRecipesForProfession(ns.selectedProfession)
+    end)
+end)
+
+-- Dritte Filterzeile: Stats / Effekte, Nur Online & Reset
+local StatFilterBtn = CreateFrame("Button", "BoisCraftStatFilterBtn", CatalogView, "UIPanelButtonTemplate")
+StatFilterBtn:SetSize(134, 20)
+StatFilterBtn:SetPoint("TOPLEFT", CatalogView, "TOPLEFT", 226, -84)
+
+local function UpdateStatButtonText()
+    for _, st in ipairs(STAT_FILTERS) do
+        if st.key == filterStat then
+            SetCompactButtonLabel(StatFilterBtn, st.btn or L[st.locale] or st.key)
+            return
         end
-    end, "MENU")
-    ToggleDropDownMenu(1, nil, QualityMenuFrame, self, 0, 0)
+    end
+end
+UpdateStatButtonText()
+
+StatFilterBtn:SetScript("OnClick", function(self)
+    ShowCatalogFilterMenu(self, STAT_FILTERS, function(st)
+        return filterStat == st.key
+    end, function(st)
+        filterStat = st.key
+        UpdateStatButtonText()
+        ns.RenderProfessions()
+        ns.DisplayRecipesForProfession(ns.selectedProfession)
+    end)
 end)
 
 local OnlineCrafterCheck = CreateFrame("CheckButton", "BoisCraftFilterOnlineCrafterCheck", CatalogView, "UICheckButtonTemplate")
 OnlineCrafterCheck:SetSize(22, 22)
-OnlineCrafterCheck:SetPoint("LEFT", QualityFilterBtn, "RIGHT", 4, 0)
+OnlineCrafterCheck:SetPoint("LEFT", StatFilterBtn, "RIGHT", 4, 0)
 
 local OnlineCrafterLabel = CatalogView:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 OnlineCrafterLabel:SetPoint("LEFT", OnlineCrafterCheck, "RIGHT", 1, 0)
@@ -572,9 +807,35 @@ OnlineCrafterCheck:SetScript("OnClick", function(self)
     ns.DisplayRecipesForProfession(ns.selectedProfession)
 end)
 
+local ResetFiltersBtn = CreateFrame("Button", "BoisCraftResetFiltersBtn", CatalogView, "UIPanelButtonTemplate")
+ResetFiltersBtn:SetSize(56, 20)
+ResetFiltersBtn:SetPoint("LEFT", OnlineCrafterLabel, "RIGHT", 6, 0)
+ResetFiltersBtn:SetText(L["BTN_RESET_FILTERS"] or "Reset")
+
+ResetFiltersBtn:SetScript("OnClick", function()
+    searchFilterText = ""
+    SearchBox:SetText("")
+    SearchPlaceholder:Show()
+    ClearSearchBtn:Hide()
+    filterOnlyCraftable = false
+    CraftableCheck:SetChecked(false)
+    filterOnlyOnline = false
+    OnlineCrafterCheck:SetChecked(false)
+    filterCategory = "ALL"
+    filterSlot = "ALL"
+    filterStat = "ALL"
+    filterMinQuality = 0
+    UpdateCategoryButtonText()
+    UpdateSlotButtonText()
+    UpdateStatButtonText()
+    UpdateQualityButtonText()
+    ns.RenderProfessions()
+    ns.DisplayRecipesForProfession(ns.selectedProfession)
+end)
+
 -- ScrollFrame für Rezepte
 local RecipeScroll = CreateFrame("ScrollFrame", "BoisCraftRecipeScroll", CatalogView, "UIPanelScrollFrameTemplate")
-RecipeScroll:SetPoint("TOPLEFT", CatalogView, "TOPLEFT", 225, -86)
+RecipeScroll:SetPoint("TOPLEFT", CatalogView, "TOPLEFT", 225, -108)
 RecipeScroll:SetPoint("BOTTOMLEFT", CatalogView, "BOTTOMLEFT", 225, 50)
 RecipeScroll:SetWidth(252)
 
@@ -1221,7 +1482,10 @@ function ns.RefreshCatalogLocale()
     SearchPlaceholder:SetText(L["SEARCH_PLACEHOLDER"])
     CraftableCheckLabel:SetText(L["FILTER_CRAFTABLE"])
     OnlineCrafterLabel:SetText(L["FILTER_ONLINE_CRAFTER"] or "Online")
+    ResetFiltersBtn:SetText(L["BTN_RESET_FILTERS"] or "Reset")
     UpdateCategoryButtonText()
+    UpdateSlotButtonText()
+    UpdateStatButtonText()
     UpdateQualityButtonText()
     ReagentsHeader:SetText(L["REQUIRED_MATERIALS"])
     QtyLabel:SetText(L["QTY_LABEL"])

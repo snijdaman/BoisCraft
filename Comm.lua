@@ -957,10 +957,15 @@ local function OnPlayerSpellcastSucceeded(spellID)
     if not spellID or not IncomingOrders or #IncomingOrders == 0 then return end
 
     local myName = ns.GetFullPlayerName("player")
+    local castItemID = ns.GetItemIDForRecipe and ns.GetItemIDForRecipe(spellID)
     for i = #IncomingOrders, 1, -1 do
         local order = IncomingOrders[i]
         local isMyOrder = (not order.crafter) or (ns.NormalizeName(order.crafter) == myName)
-        if isMyOrder and tonumber(order.recipeID) == spellID and (tonumber(order.count) or 0) > 0 then
+        local orderRecID = tonumber(order.recipeID)
+        local orderOutItemID = ns.GetItemIDForRecipe and ns.GetItemIDForRecipe(orderRecID)
+        local matchesSpell = (orderRecID == spellID)
+            or (castItemID and (orderRecID == castItemID or orderOutItemID == castItemID))
+        if isMyOrder and matchesSpell and (tonumber(order.count) or 0) > 0 then
             order.countCrafted = (tonumber(order.countCrafted) or 0) + 1
             order.count = math.max(0, (tonumber(order.count) or 1) - 1)
 

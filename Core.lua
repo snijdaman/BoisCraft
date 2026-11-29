@@ -713,12 +713,18 @@ function ns.AddOrStackIncomingOrder(newOrder)
             existing.count = (tonumber(existing.count) or 1) + addCount
             existing.countOrdered = (tonumber(existing.countOrdered) or existing.count) + addCount
             existing.lastOrderID = orderID or existing.orderID
+            existing.allOrderIDs = existing.allOrderIDs or { existing.orderID }
+            if orderID then
+                table.insert(existing.allOrderIDs, orderID)
+            end
             return true, existing
         end
     end
 
+    local finalOID = orderID or ns.GenerateOrderID()
     local entry = {
-        orderID      = orderID or ns.GenerateOrderID(),
+        orderID      = finalOID,
+        allOrderIDs  = { finalOID },
         sender       = sender,
         crafter      = crafter,
         recipeID     = recipeID,
