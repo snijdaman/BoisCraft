@@ -534,8 +534,42 @@ end
 
 local scanPending = false
 
+local function IsOwnProfessionLearned(normProf)
+    if not normProf or normProf == "" then return false end
+    if GetProfessions and GetProfessionInfo then
+        local p1, p2, _, _, cook, firstAid = GetProfessions()
+        for _, idx in ipairs({ p1, p2, cook, firstAid }) do
+            if idx then
+                local name = GetProfessionInfo(idx)
+                if name and name ~= "" and ns.NormalizeProfName(name) == normProf then
+                    return true
+                end
+            end
+        end
+        return false
+    elseif GetNumSkillLines and GetSkillLineInfo then
+        for i = 1, (GetNumSkillLines() or 0) do
+            local skillName, isHeader = GetSkillLineInfo(i)
+            if not isHeader and skillName and skillName ~= "" and ns.NormalizeProfName(skillName) == normProf then
+                return true
+            end
+        end
+    end
+    return true
+end
+
 local function ScanAndSaveCurrentTradeSkill()
     scanPending = false
+
+    -- Fremde verlinkte Berufe (z. B. Chat-Links), Gilden-Berufe oder NPC-Crafting ignorieren!
+    if C_TradeSkillUI then
+        if C_TradeSkillUI.IsTradeSkillLinked and C_TradeSkillUI.IsTradeSkillLinked() then return end
+        if C_TradeSkillUI.IsTradeSkillGuild and C_TradeSkillUI.IsTradeSkillGuild() then return end
+        if C_TradeSkillUI.IsNPCCrafting and C_TradeSkillUI.IsNPCCrafting() then return end
+    end
+    if IsTradeSkillLinked and IsTradeSkillLinked() then return end
+    if IsTradeSkillGuild and IsTradeSkillGuild() then return end
+
     local profName = nil
     local skillRank, skillMax = 0, 0
 
@@ -578,6 +612,7 @@ local function ScanAndSaveCurrentTradeSkill()
     local normProf = ns.NormalizeProfName(profName)
     local myName = ns.GetFullPlayerName("player")
     if myName == "" then return end
+    if not IsOwnProfessionLearned(normProf) then return end
 
     local _, myClass = UnitClass("player")
     local prevMeta = FriendMetaDB and FriendMetaDB.players and FriendMetaDB.players[myName]
@@ -771,7 +806,19 @@ end
 function ns.BroadcastMyMetaAndProfessions(target)
     local myName = ns.GetFullPlayerName("player")
     if myName == "" then return end
+    CleanupUnlearnedMyProfessions(myName)
     local _, myClass = UnitClass("player")
+
+    local activeProfs = {}
+    if FriendProfessionDB and FriendProfessionDB[myName] then
+        for profKey, recipeList in pairs(FriendProfessionDB[myName]) do
+            if type(recipeList) == "table" and #recipeList > 0 then
+                table.insert(activeProfs, ns.NormalizeProfName(profKey))
+            end
+        end
+    end
+    local profsListStr = (#activeProfs > 0) and table.concat(activeProfs, ",") or "NONE"
+    ns.SendSyncMessage(string.format("PROFS:%s:%s", myName, profsListStr), target)
 
     local meta = FriendMetaDB and FriendMetaDB.players and FriendMetaDB.players[myName]
     if meta and meta.skills and next(meta.skills) then
@@ -1073,7 +1120,11 @@ commFrame:SetScript("OnEvent", function(self, event, ...)
             ns.RefreshAllLocaleTexts()
         end
         StartNetworkTicker()
-        C_Timer.After(2.0, InitCommunityAndHello)
+        C_Timer.After(2.0, function()
+            local myName = ns.GetFullPlayerName("player")
+            if myName ~= "" then CleanupUnlearnedMyProfessions(myName) end
+            InitCommunityAndHello()
+        end)
         C_Timer.After(8.0, InitCommunityAndHello)
 
     elseif event == "PLAYER_ENTERING_WORLD" then
@@ -1297,6 +1348,49 @@ commFrame:SetScript("OnEvent", function(self, event, ...)
                     ns.DisplayRecipesForProfession(ns.selectedProfession)
                 end
             end, "UpdateCatalogUnlearn")
+
+        elseif msgType == "PROFS" then
+            local crafterName = ns.NormalizeName(arg1)
+            local listStr = arg2 or ""
+            if crafterName ~= shortSender then return end
+
+            local activeSet = {}
+            if listStr ~= "" and listStr ~= "NONE" then
+                for token in string.gmatch(listStr, "([^,]+)") do
+                    local normProf = ns.NormalizeProfName(token)
+                    if normProf ~= "" then
+                        activeSet[normProf] = true
+                    end
+                end
+            end
+
+            local removedAny = false
+            if FriendProfessionDB and FriendProfessionDB[crafterName] then
+                for profKey, _ in pairs(FriendProfessionDB[crafterName]) do
+                    local normProf = ns.NormalizeProfName(profKey)
+                    if not activeSet[normProf] then
+                        FriendProfessionDB[crafterName][profKey] = nil
+                        removedAny = true
+                    end
+                end
+            end
+            if FriendMetaDB and FriendMetaDB.players and FriendMetaDB.players[crafterName] and FriendMetaDB.players[crafterName].skills then
+                for profKey, _ in pairs(FriendMetaDB.players[crafterName].skills) do
+                    local normProf = ns.NormalizeProfName(profKey)
+                    if not activeSet[normProf] then
+                        FriendMetaDB.players[crafterName].skills[profKey] = nil
+                        removedAny = true
+                    end
+                end
+            end
+            if removedAny then
+                ns.RunOutOfCombat(function()
+                    if ns.RenderProfessions then ns.RenderProfessions() end
+                    if ns.DisplayRecipesForProfession and ns.selectedProfession then
+                        ns.DisplayRecipesForProfession(ns.selectedProfession)
+                    end
+                end, "UpdateCatalogProfsPrune")
+            end
 
         elseif msgType == "ORDER" then
             local targetCrafter = ns.NormalizeName(arg1)

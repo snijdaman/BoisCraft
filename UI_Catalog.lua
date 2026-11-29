@@ -18,6 +18,104 @@ ns.orderQuantity = 1
 local expandedProfessions = {}
 local searchFilterText = ""
 local filterOnlyCraftable = false
+local filterCategory = "ALL"
+local filterMinQuality = 0
+local filterOnlyOnline = false
+
+local CATEGORY_FILTERS = {
+    { key = "ALL",        locale = "FILTER_CAT_ALL" },
+    { key = "WEAPON",     locale = "FILTER_CAT_WEAPON",     classID = 2 },
+    { key = "ARMOR",      locale = "FILTER_CAT_ARMOR",      classID = 4 },
+    { key = "CONSUMABLE", locale = "FILTER_CAT_CONSUMABLE", classID = 0 },
+    { key = "CONTAINER",  locale = "FILTER_CAT_CONTAINER",  classID = 1 },
+    { key = "OTHER",      locale = "FILTER_CAT_OTHER" },
+}
+
+local QUALITY_FILTERS = {
+    { min = 0, locale = "FILTER_QUAL_ALL" },
+    { min = 2, locale = "FILTER_QUAL_2" },
+    { min = 3, locale = "FILTER_QUAL_3" },
+    { min = 4, locale = "FILTER_QUAL_4" },
+}
+
+local function HasAnyActiveRecipeFilter()
+    return (searchFilterText ~= "")
+        or filterOnlyCraftable
+        or filterOnlyOnline
+        or (filterCategory ~= "ALL")
+        or (filterMinQuality > 0)
+end
+
+local function RecipeHasOnlineCrafter(recipeID)
+    if not ns.GetCraftersForRecipe then return true end
+    local entries = ns.GetCraftersForRecipe(recipeID)
+    for _, entry in ipairs(entries) do
+        if not ns.selectedFilterCrafter or ns.selectedFilterCrafter == entry.name then
+            if ns.IsPeerOnline and ns.IsPeerOnline(entry.name) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function GetRecipeItemClassAndQuality(recipeID)
+    local outItemID = ns.GetItemIDForRecipe and ns.GetItemIDForRecipe(recipeID)
+    if not outItemID then return nil, nil, nil end
+    local classID, quality = nil, nil
+    if C_Item and C_Item.GetItemInfoInstant then
+        local _, _, _, _, _, cID = C_Item.GetItemInfoInstant(outItemID)
+        classID = cID
+    end
+    if C_Item and C_Item.GetItemInfo then
+        local _, _, q, _, _, _, _, _, _, _, _, cID = C_Item.GetItemInfo(outItemID)
+        quality = q
+        classID = classID or cID
+    elseif GetItemInfo then
+        local _, _, q, _, _, _, _, _, _, _, _, cID = GetItemInfo(outItemID)
+        quality = q
+        classID = classID or cID
+    end
+    return outItemID, classID, quality
+end
+
+local function MatchesCatalogRecipeFilters(recipeID, rName, hasMats)
+    if searchFilterText ~= "" then
+        if not rName or not rName:lower():find(searchFilterText, 1, true) then
+            return false
+        end
+    end
+    if filterOnlyCraftable and not hasMats then
+        return false
+    end
+    if filterOnlyOnline and not RecipeHasOnlineCrafter(recipeID) then
+        return false
+    end
+    if filterCategory ~= "ALL" or filterMinQuality > 0 then
+        local outItemID, classID, quality = GetRecipeItemClassAndQuality(recipeID)
+        if filterCategory ~= "ALL" then
+            if filterCategory == "OTHER" then
+                if outItemID and (classID == 0 or classID == 1 or classID == 2 or classID == 4) then
+                    return false
+                end
+            else
+                local expectedClass = nil
+                for _, cat in ipairs(CATEGORY_FILTERS) do
+                    if cat.key == filterCategory then expectedClass = cat.classID break end
+                end
+                if not outItemID or classID ~= expectedClass then
+                    return false
+                end
+            end
+        end
+        if filterMinQuality > 0 then
+            if not outItemID or not quality or quality < filterMinQuality then
+                return false
+            end
+        end
+    end
+    return true
+end
 
 -- ============================================================================
 -- 1. Hilfsfunktionen: Qualitätsrahmen & Einkaufslisten-Verbuchung
@@ -180,9 +278,8 @@ local function CountMatchingRecipesInProfession(profKey)
     local count = 0
     for rID, _ in pairs(uniqueRecipes) do
         local rName = ns.GetLocalizedRecipeName(rID) or ""
-        local matchesSearch = (searchFilterText == "") or (rName:lower():find(searchFilterText, 1, true) ~= nil)
-        local matchesCraftable = (not filterOnlyCraftable) or ns.HasReagentsForRecipe(rID)
-        if matchesSearch and matchesCraftable then
+        local hasMats = ns.HasReagentsForRecipe(rID)
+        if MatchesCatalogRecipeFilters(rID, rName, hasMats) then
             count = count + 1
         end
     end
@@ -239,7 +336,7 @@ function ns.RenderProfessions()
             local arrow = isExpanded and "[-] " or "[+] "
             local color = isSelectedProf and "|cFFFFFFFF" or "|cFFFFD100"
             local matchSuffix = ""
-            if searchFilterText ~= "" or filterOnlyCraftable then
+            if HasAnyActiveRecipeFilter() then
                 local mCount = CountMatchingRecipesInProfession(profKey)
                 if mCount > 0 then
                     matchSuffix = string.format(" |cFF00FF00(%d)|r", mCount)
@@ -390,9 +487,94 @@ CraftableCheck:SetScript("OnClick", function(self)
     ns.DisplayRecipesForProfession(ns.selectedProfession)
 end)
 
+-- Zweite Filterzeile: Kategorie, Qualität & Nur-Online-Crafter
+local CategoryFilterBtn = CreateFrame("Button", "BoisCraftCategoryFilterBtn", CatalogView, "UIPanelButtonTemplate")
+CategoryFilterBtn:SetSize(98, 20)
+CategoryFilterBtn:SetPoint("TOPLEFT", CatalogView, "TOPLEFT", 226, -61)
+CategoryFilterBtn:SetText(L["FILTER_CAT_ALL"] or "All Types")
+
+local CategoryMenuFrame = CreateFrame("Frame", "BoisCraftCategoryMenuFrame", UIParent, "UIDropDownMenuTemplate")
+
+local function UpdateCategoryButtonText()
+    for _, cat in ipairs(CATEGORY_FILTERS) do
+        if cat.key == filterCategory then
+            CategoryFilterBtn:SetText(L[cat.locale] or cat.key)
+            return
+        end
+    end
+end
+
+CategoryFilterBtn:SetScript("OnClick", function(self)
+    if not UIDropDownMenu_Initialize or not ToggleDropDownMenu then return end
+    UIDropDownMenu_Initialize(CategoryMenuFrame, function(_, level)
+        for _, cat in ipairs(CATEGORY_FILTERS) do
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = L[cat.locale] or cat.key
+            info.checked = (filterCategory == cat.key)
+            info.func = function()
+                filterCategory = cat.key
+                UpdateCategoryButtonText()
+                ns.RenderProfessions()
+                ns.DisplayRecipesForProfession(ns.selectedProfession)
+            end
+            UIDropDownMenu_AddButton(info, level)
+        end
+    end, "MENU")
+    ToggleDropDownMenu(1, nil, CategoryMenuFrame, self, 0, 0)
+end)
+
+local QualityFilterBtn = CreateFrame("Button", "BoisCraftQualityFilterBtn", CatalogView, "UIPanelButtonTemplate")
+QualityFilterBtn:SetSize(92, 20)
+QualityFilterBtn:SetPoint("LEFT", CategoryFilterBtn, "RIGHT", 4, 0)
+QualityFilterBtn:SetText(L["FILTER_QUAL_ALL"] or "Quality: All")
+
+local QualityMenuFrame = CreateFrame("Frame", "BoisCraftQualityMenuFrame", UIParent, "UIDropDownMenuTemplate")
+
+local function UpdateQualityButtonText()
+    for _, q in ipairs(QUALITY_FILTERS) do
+        if q.min == filterMinQuality then
+            QualityFilterBtn:SetText(L[q.locale] or "All")
+            return
+        end
+    end
+end
+
+QualityFilterBtn:SetScript("OnClick", function(self)
+    if not UIDropDownMenu_Initialize or not ToggleDropDownMenu then return end
+    UIDropDownMenu_Initialize(QualityMenuFrame, function(_, level)
+        for _, q in ipairs(QUALITY_FILTERS) do
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = L[q.locale] or "All"
+            info.checked = (filterMinQuality == q.min)
+            info.func = function()
+                filterMinQuality = q.min
+                UpdateQualityButtonText()
+                ns.RenderProfessions()
+                ns.DisplayRecipesForProfession(ns.selectedProfession)
+            end
+            UIDropDownMenu_AddButton(info, level)
+        end
+    end, "MENU")
+    ToggleDropDownMenu(1, nil, QualityMenuFrame, self, 0, 0)
+end)
+
+local OnlineCrafterCheck = CreateFrame("CheckButton", "BoisCraftFilterOnlineCrafterCheck", CatalogView, "UICheckButtonTemplate")
+OnlineCrafterCheck:SetSize(22, 22)
+OnlineCrafterCheck:SetPoint("LEFT", QualityFilterBtn, "RIGHT", 4, 0)
+
+local OnlineCrafterLabel = CatalogView:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+OnlineCrafterLabel:SetPoint("LEFT", OnlineCrafterCheck, "RIGHT", 1, 0)
+OnlineCrafterLabel:SetText(L["FILTER_ONLINE_CRAFTER"] or "Online")
+
+OnlineCrafterCheck:SetScript("OnClick", function(self)
+    filterOnlyOnline = self:GetChecked() and true or false
+    ns.RenderProfessions()
+    ns.DisplayRecipesForProfession(ns.selectedProfession)
+end)
+
 -- ScrollFrame für Rezepte
 local RecipeScroll = CreateFrame("ScrollFrame", "BoisCraftRecipeScroll", CatalogView, "UIPanelScrollFrameTemplate")
-RecipeScroll:SetPoint("TOPLEFT", CatalogView, "TOPLEFT", 225, -64)
+RecipeScroll:SetPoint("TOPLEFT", CatalogView, "TOPLEFT", 225, -86)
 RecipeScroll:SetPoint("BOTTOMLEFT", CatalogView, "BOTTOMLEFT", 225, 50)
 RecipeScroll:SetWidth(252)
 
@@ -790,7 +972,7 @@ function ns.DisplayRecipesForProfession(profNameOrKey)
 
     -- Wenn ein Suchbegriff aktiv ist (oder noch kein Beruf gewählt wurde, aber ein Filter aktiv ist),
     -- wird berufsübergreifend über alle gespeicherten Rezepte gesucht!
-    local searchAllProfessions = (searchFilterText ~= "") or (normProf == "" and filterOnlyCraftable)
+    local searchAllProfessions = (searchFilterText ~= "") or (normProf == "" and HasAnyActiveRecipeFilter())
     if normProf == "" and not searchAllProfessions then
         RecipeContent:SetHeight(340)
         return
@@ -823,10 +1005,7 @@ function ns.DisplayRecipesForProfession(profNameOrKey)
         local rName, rIcon = ns.GetLocalizedRecipeName(rID)
         local hasMats = ns.HasReagentsForRecipe(rID)
 
-        local matchesSearch = (searchFilterText == "") or (rName:lower():find(searchFilterText, 1, true) ~= nil)
-        local matchesCraftable = (not filterOnlyCraftable) or hasMats
-
-        if matchesSearch and matchesCraftable then
+        if MatchesCatalogRecipeFilters(rID, rName, hasMats) then
             table.insert(sortedList, {
                 id = rID,
                 profKey = pKey,
@@ -880,7 +1059,27 @@ function ns.DisplayRecipesForProfession(profNameOrKey)
         local textColor = entry.hasMats and "|cFF00FF00" or "|cFFFF7777"
         btn.text:SetText(textColor .. entry.name .. "|r")
 
+        btn:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            local outItemID = ns.GetItemIDForRecipe and ns.GetItemIDForRecipe(entry.id)
+            if outItemID then
+                GameTooltip:SetItemByID(outItemID)
+            elseif GameTooltip.SetSpellByID then
+                GameTooltip:SetSpellByID(entry.id)
+            end
+            GameTooltip:Show()
+        end)
+        btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
         btn:SetScript("OnClick", function()
+            if IsShiftKeyDown() and HandleModifiedItemClick then
+                local outItemID = ns.GetItemIDForRecipe and ns.GetItemIDForRecipe(entry.id)
+                local link = outItemID and select(2, (C_Item and C_Item.GetItemInfo or GetItemInfo)(outItemID))
+                if link then
+                    HandleModifiedItemClick(link)
+                    return
+                end
+            end
             ns.selectedRecipeID = entry.id
             if entry.profKey and entry.profKey ~= "" and ns.selectedProfession ~= entry.profKey then
                 ns.selectedProfession = entry.profKey
@@ -1021,6 +1220,9 @@ end
 function ns.RefreshCatalogLocale()
     SearchPlaceholder:SetText(L["SEARCH_PLACEHOLDER"])
     CraftableCheckLabel:SetText(L["FILTER_CRAFTABLE"])
+    OnlineCrafterLabel:SetText(L["FILTER_ONLINE_CRAFTER"] or "Online")
+    UpdateCategoryButtonText()
+    UpdateQualityButtonText()
     ReagentsHeader:SetText(L["REQUIRED_MATERIALS"])
     QtyLabel:SetText(L["QTY_LABEL"])
     OrderButton:SetText(L["BTN_ORDER"])
@@ -1042,7 +1244,7 @@ CatalogView:SetScript("OnEvent", function(self)
     if ns.selectedRecipeID then
         ns.UpdateRecipePreview(ns.selectedRecipeID)
     end
-    if ns.selectedProfession or searchFilterText ~= "" or filterOnlyCraftable then
+    if ns.selectedProfession or HasAnyActiveRecipeFilter() then
         ns.DisplayRecipesForProfession(ns.selectedProfession)
     end
 end)
